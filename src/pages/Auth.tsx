@@ -57,12 +57,26 @@ export default function Auth() {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [nome, setNome] = useState("");
+  const [recuperarSenha, setRecuperarSenha] = useState(false);
+  const [sessaoDeRecuperacao, setSessaoDeRecuperacao] = useState(false);
+  const [senhaNova, setSenhaNova] = useState("");
+  const [senhaNovaConfirmacao, setSenhaNovaConfirmacao] = useState("");
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) nav(redirect, { replace: true });
+    let mounted = true;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY" && mounted) setSessaoDeRecuperacao(true);
     });
-  }, [nav, redirect]);
+    supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      if (params.get("redefinir-senha") === "1" && data.session) {
+        setSessaoDeRecuperacao(true);
+      } else if (data.session && !params.get("redefinir-senha")) {
+        nav(redirect, { replace: true });
+      }
+    });
+    return () => { mounted = false; subscription.unsubscribe(); };
+  }, [nav, params, redirect]);
 
   const google = async () => {
     setBusy(true);
@@ -84,6 +98,44 @@ export default function Auth() {
     setBusy(false);
     if (error) return toast.error("E-mail ou senha inválidos");
     nav(redirect, { replace: true });
+  };
+
+  const enviarRecuperacao = async () => {
+    if (!email.trim()) {
+      toast.error("Informe seu e-mail para receber o link de recuperação.");
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/auth?redefinir-senha=1`,
+    });
+    setBusy(false);
+    if (error) {
+      toast.error("Não foi possível enviar o link. Verifique o e-mail e tente novamente.");
+      return;
+    }
+    toast.success("Se esse e-mail estiver cadastrado, você receberá um link para redefinir a senha.");
+  };
+
+  const salvarSenhaNova = async () => {
+    if (senhaNova.length < 6) {
+      toast.error("A nova senha deve ter pelo menos 6 caracteres.");
+      return;
+    }
+    if (senhaNova !== senhaNovaConfirmacao) {
+      toast.error("As senhas não coincidem.");
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase.auth.updateUser({ password: senhaNova });
+    setBusy(false);
+    if (error) {
+      toast.error("O link expirou ou não é válido. Solicite outro link de recuperação.");
+      return;
+    }
+    toast.success("Senha alterada com sucesso. Acesse o sistema.");
+    setSessaoDeRecuperacao(false);
+    nav("/auth", { replace: true });
   };
 
   const criarConta = async () => {
@@ -155,6 +207,23 @@ export default function Auth() {
               </div>
             </div>
 
+            {sessaoDeRecuperacao ? (
+              <div className="space-y-4">
+                <h2 className="text-lg font-medium">Defina uma nova senha</h2>
+                <div className="space-y-1.5">
+                  <Label>Nova senha</Label>
+                  <Input value={senhaNova} onChange={(e) => setSenhaNova(e.target.value)} type="password" autoComplete="new-password" placeholder="Mínimo de 6 caracteres" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Confirme a nova senha</Label>
+                  <Input value={senhaNovaConfirmacao} onChange={(e) => setSenhaNovaConfirmacao(e.target.value)} type="password" autoComplete="new-password" placeholder="Digite novamente" />
+                </div>
+                <Button onClick={salvarSenhaNova} loading={busy} className="h-11 w-full rounded-xl">
+                  {busy ? "Salvando…" : "Salvar nova senha"}
+                </Button>
+              </div>
+            ) : (
+            <>
             <Tabs defaultValue="entrar">
               <TabsList className="rounded-full">
                 <TabsTrigger value="entrar" className="rounded-full">Entrar</TabsTrigger>
@@ -165,19 +234,30 @@ export default function Auth() {
                 <div className="space-y-1.5">
                   <Label>E-mail</Label>
                   <CampoComIcone icon={Mail}>
-                    <Input className="pl-9" value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="voce@empresa.com.br" />
+                    <Input className="pl-9" value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="voce@empresa.com.br" autoComplete="email" />
                   </CampoComIcone>
                 </div>
-                <div className="space-y-1.5">
+                {!recuperarSenha && <div className="space-y-1.5">
                   <Label>Senha</Label>
                   <CampoComIcone icon={Lock}>
-                    <Input className="pl-9" value={senha} onChange={(e) => setSenha(e.target.value)} type="password" placeholder="••••••••" />
+                    <Input className="pl-9" value={senha} onChange={(e) => setSenha(e.target.value)} type="password" placeholder="••••••••" autoComplete="current-password" />
                   </CampoComIcone>
-                </div>
-                <Button onClick={entrar} loading={busy} className="h-11 w-full rounded-xl">
-                  {!busy && <LogIn />}
-                  {busy ? "Entrando…" : "Entrar"}
-                </Button>
+                </div>}
+                {!recuperarSenha ? (
+                  <div className="space-y-3">
+                    <Button onClick={entrar} loading={busy} className="h-11 w-full rounded-xl">
+                      {!busy && <LogIn />}
+                      {busy ? "Entrando…" : "Entrar"}
+                    </Button>
+                    <button type="button" onClick={() => setRecuperarSenha(true)} className="w-full text-sm text-primary hover:underline">Esqueci minha senha</button>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <p className="text-sm text-muted-foreground">Informe seu e-mail e enviaremos instruções para redefinir sua senha, se a conta existir.</p>
+                    <Button onClick={enviarRecuperacao} loading={busy} className="h-11 w-full rounded-xl">{busy ? "Enviando…" : "Enviar link de recuperação"}</Button>
+                    <button type="button" onClick={() => setRecuperarSenha(false)} className="w-full text-sm text-primary hover:underline">Voltar para entrar</button>
+                  </div>
+                )}
               </TabsContent>
 
               <TabsContent value="criar" className="space-y-4 pt-4">
@@ -221,6 +301,8 @@ export default function Auth() {
               </svg>
               Continuar com Google
             </Button>
+            </>
+            )}
           </CardContent>
         </Card>
       </div>
